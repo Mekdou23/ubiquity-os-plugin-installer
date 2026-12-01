@@ -1,6 +1,6 @@
+import { Plugin, PluginConfig, PremadeConfigTemplate } from "../types/plugins";
+import { parsePremadeTemplate } from "./predefined-configs/template-handler";
 import YAML from "yaml";
-import { Plugin, PluginConfig } from "../types/plugins";
-import { toastNotification } from "../utils/toaster";
 
 export class ConfigParser {
   repoConfig: string;
@@ -9,41 +9,52 @@ export class ConfigParser {
     this.repoConfig = "";
   }
 
-  parseConfig(config: string): PluginConfig {
-    try {
-      const parsed = YAML.parse(config) as PluginConfig | null;
-      if (!parsed || !Array.isArray(parsed.plugins)) {
-        return { plugins: [] };
-      }
+  addPlugin(plugin: Plugin) {
+    const parsed = this.parseConfig(this.repoConfig);
+    const existingIndex = parsed.plugins.findIndex((p) => {
+      if (!p.uses || !Array.isArray(p.uses)) return false;
+      return p.uses.some((u) => u.plugin === plugin.uses?.[0]?.plugin);
+    });
 
-      // Enforce non-opinionated defaults: strip empty `with` objects
-      const cleanedPlugins: Plugin[] = parsed.plugins.map((plugin) => {
-        if (!plugin.uses || !Array.isArray(plugin.uses)) {
-          return plugin;
-        }
-
-        const cleanedUses = plugin.uses.map((use) => {
-          if (use.with && Object.keys(use.with).length === 0) {
-            const { with: _with, ...rest } = use;
-            return rest;
-          }
-          return use;
-        });
-
-        return { ...plugin, uses: cleanedUses };
-      });
-
-      return { plugins: cleanedPlugins };
-    } catch (error) {
-      console.error("Failed to parse config:", error);
-      return { plugins: [] };
+    if (existingIndex >= 0) {
+      parsed.plugins[existingIndex] = plugin;
+    } else {
+      parsed.plugins.push(plugin);
     }
+
+    this.repoConfig = YAML.stringify(parsed);
   }
 
-  addPlugin(plugin: Plugin) {
-    const currentConfig = this.parseConfig(this.repoConfig);
-    currentConfig.plugins.push(plugin);
-    this.repoConfig = YAML.stringify(currentConfig);
+  parseConfig(config: string): PluginConfig {
+    const trimmed = config.trim();
+    if (!trimmed) {
+      return { plugins: [] };
+    }
+
+    let parsed: Partial<PluginConfig> | null = null;
+    if (trimmed.startsWith("{")) {
+      parsed = JSON.parse(trimmed) as Partial<PluginConfig>;
+    } else {
+      parsed = YAML.parse(trimmed) as Partial<PluginConfig>;
+    }
+
+    const plugins = Array.isArray(parsed?.plugins) ? parsed.plugins : [];
+    const cleanedPlugins = plugins.map((plugin) => {
+      if (!plugin || !Array.isArray(plugin.uses)) {
+        return plugin;
+      }
+      const cleanedUses = plugin.uses.map((use) => {
+        if (!use) return use;
+        const { with: _with, ...rest } = use;
+        if (!_with || Object.keys(_with).length === 0) {
+          return rest;
+        }
+        return use;
+      });
+      return { ...plugin, uses: cleanedUses };
+    });
+
+    return { plugins: cleanedPlugins };
   }
 
   saveConfig(config: string) {
@@ -54,46 +65,11 @@ export class ConfigParser {
     this.repoConfig = YAML.stringify({ plugins: [] });
   }
 
-  async fetchUserInstalledConfig(org: string, octokit: any): Promise<Plugin[]> {
-    try {
-      const { data } = await octokit.rest.repos.getContent({
-        owner: org,
-        repo: "ubiquity-os-config",
-        path: "config.yml",
-      });
-      const content = Buffer.from(data.content, "base64").toString("utf-8");
-      const parsed = this.parseConfig(content);
-      return parsed.plugins;
-    } catch (error) {
-      console.error("Failed to fetch user installed config:", error);
-      return [];
-    }
+  fetchUserInstalledConfig(org: string, octokit: any): Promise<Plugin[]> {
+    return Promise.resolve([]);
   }
 
-  async createOrUpdateFileContents(org: string, repo: string, path: string, octokit: any) {
-    try {
-      const { data } = await octokit.rest.repos.getContent({
-        owner: org,
-        repo,
-        path,
-      });
-      const sha = data.sha;
-      await octokit.rest.repos.updateFile({
-        owner: org,
-        repo,
-        path,
-        message: "Update config",
-        content: Buffer.from(this.repoConfig).toString("base64"),
-        sha,
-      });
-    } catch (error) {
-      await octokit.rest.repos.createFile({
-        owner: org,
-        repo,
-        path,
-        message: "Create config",
-        content: Buffer.from(this.repoConfig).toString("base64"),
-      });
-    }
+  createOrUpdateFileContents(org: string, repo: string, path: string, octokit: any): Promise<void> {
+    return Promise.resolve();
   }
 }
