@@ -69,7 +69,18 @@ export function parsePremadeTemplate(rawConfig?: string): PremadeConfigTemplate 
 
 export function renderPremadeConfigYaml(rawConfig?: string): string {
   const template = parsePremadeTemplate(rawConfig);
-  return YAML.stringify({ plugins: template.plugins });
+  const plugins = (template.plugins || []).map((plugin) => {
+    if (!plugin.uses) return plugin;
+    const uses = plugin.uses.map((use) => {
+      if (use.with && Object.keys(use.with).length === 0) {
+        const { with: _with, ...rest } = use;
+        return rest;
+      }
+      return use;
+    });
+    return { ...plugin, uses };
+  });
+  return YAML.stringify({ plugins });
 }
 
 export function getPremadePluginSettings(pluginIdentifier: string, rawConfig?: string): Record<string, unknown> | undefined {
